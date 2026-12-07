@@ -11,12 +11,15 @@ interface SidebarProps {
   allTags: Array<{ tag: string; count: number }>;
   theme: ThemeMode;
   storageBytes: number;
+  showGraph: boolean;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onSearchChange: (query: string) => void;
   onSelectTag: (tag: string | null) => void;
   onSelectNote: (id: string) => void;
   onCreateNote: () => void;
   onToggleTheme: () => void;
+  onToggleGraph: () => void;
+  onOpenQuickSwitcher: () => void;
   onExportNotes: () => void;
   onImportNotes: (file: File) => void;
 }
@@ -35,12 +38,15 @@ export function Sidebar({
   allTags,
   theme,
   storageBytes,
+  showGraph,
   searchInputRef,
   onSearchChange,
   onSelectTag,
   onSelectNote,
   onCreateNote,
   onToggleTheme,
+  onToggleGraph,
+  onOpenQuickSwitcher,
   onExportNotes,
   onImportNotes,
 }: SidebarProps) {
@@ -62,15 +68,35 @@ export function Sidebar({
             <span className="brand-dot" aria-hidden="true" />
             <h1>Second Brain</h1>
           </div>
-          <button
-            type="button"
-            className="theme-btn"
-            onClick={onToggleTheme}
-            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-            aria-label="Toggle color theme"
-          >
-            {theme === 'dark' ? '☀' : '☾'}
-          </button>
+          <div className="brand-actions">
+            <button
+              type="button"
+              className="theme-btn"
+              onClick={onOpenQuickSwitcher}
+              title="Quick Switcher (Ctrl+P)"
+              aria-label="Open Quick Switcher"
+            >
+              ⌘
+            </button>
+            <button
+              type="button"
+              className={`theme-btn ${showGraph ? 'is-active' : ''}`}
+              onClick={onToggleGraph}
+              title={showGraph ? 'Back to Editor' : 'Knowledge Graph'}
+              aria-label="Toggle Knowledge Graph"
+            >
+              ◈
+            </button>
+            <button
+              type="button"
+              className="theme-btn"
+              onClick={onToggleTheme}
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+              aria-label="Toggle color theme"
+            >
+              {theme === 'dark' ? '☀' : '☾'}
+            </button>
+          </div>
         </div>
 
         <button

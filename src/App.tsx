@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GraphView } from './components/GraphView';
 import { NoteEditor } from './components/NoteEditor';
+import { QuickSwitcher } from './components/QuickSwitcher';
 import { Sidebar } from './components/Sidebar';
 import {
   NOTES_STORAGE_KEY,
@@ -14,6 +16,7 @@ import {
   saveTheme,
 } from './storage/notesStorage';
 import type { EditorViewMode, Note, SaveStatus, ThemeMode } from './types/note';
+import { linkFirstMentionInContent } from './utils/links';
 import './App.css';
 
 function generateNoteId(): string {
@@ -50,6 +53,8 @@ function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showGraph, setShowGraph] = useState(false);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -145,6 +150,7 @@ function App() {
       const nextNotes = [newNote, ...latestNotesRef.current];
       setNotes(nextNotes);
       setActiveNoteId(newNote.id);
+      setShowGraph(false);
       setSelectedTag(null);
       setSearchQuery('');
       setMobileSidebarOpen(false);
@@ -155,7 +161,10 @@ function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        setQuickSwitcherOpen((prev) => !prev);
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setMobileSidebarOpen(true);
         searchInputRef.current?.focus();
@@ -203,6 +212,7 @@ function App() {
       );
       if (existing) {
         setActiveNoteId(existing.id);
+        setShowGraph(false);
         setMobileSidebarOpen(false);
       } else {
         handleCreateNote(title.trim());
@@ -210,6 +220,24 @@ function App() {
       }
     },
     [handleCreateNote, showToast],
+  );
+
+  const handleLinkMention = useCallback(
+    (sourceNoteId: string, targetTitle: string) => {
+      const now = new Date().toISOString();
+      const nextNotes = latestNotesRef.current.map((n) => {
+        if (n.id !== sourceNoteId) return n;
+        return {
+          ...n,
+          content: linkFirstMentionInContent(n.content, targetTitle),
+          updatedAt: now,
+        };
+      });
+      setNotes(nextNotes);
+      flushSave(nextNotes);
+      showToast(`Linked mention to "${targetTitle}"`);
+    },
+    [flushSave, showToast],
   );
 
   const handleExportNotes = useCallback(() => {
@@ -301,15 +329,19 @@ function App() {
           allTags={allTags}
           theme={theme}
           storageBytes={storageBytes}
+          showGraph={showGraph}
           searchInputRef={searchInputRef}
           onSearchChange={setSearchQuery}
           onSelectTag={setSelectedTag}
           onSelectNote={(id) => {
             setActiveNoteId(id);
+            setShowGraph(false);
             setMobileSidebarOpen(false);
           }}
           onCreateNote={() => handleCreateNote()}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          onToggleGraph={() => setShowGraph((prev) => !prev)}
+          onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
           onExportNotes={handleExportNotes}
           onImportNotes={handleImportNotes}
         />
@@ -341,17 +373,33 @@ function App() {
           </button>
         </div>
 
-        {activeNote ? (
+        {showGraph ? (
+          <GraphView
+            notes={notes}
+            activeNoteId={activeNoteId}
+            onSelectNote={(id) => {
+              setActiveNoteId(id);
+              setShowGraph(false);
+            }}
+            onClose={() => setShowGraph(false)}
+          />
+        ) : activeNote ? (
           <NoteEditor
             key={activeNote.id}
             note={activeNote}
+            allNotes={notes}
             viewMode={viewMode}
             saveStatus={saveStatus}
             saveError={saveError}
             onChangeViewMode={setViewMode}
             onUpdateNote={handleUpdateNote}
             onDeleteNote={handleDeleteNote}
+            onSelectNote={(id) => {
+              setActiveNoteId(id);
+              setShowGraph(false);
+            }}
             onWikiLinkClick={handleWikiLinkClick}
+            onLinkMention={handleLinkMention}
             onManualSave={() => {
               flushSave(latestNotesRef.current);
               showToast('Saved locally');
@@ -376,6 +424,19 @@ function App() {
           </div>
         )}
       </main>
+
+      {quickSwitcherOpen && (
+        <QuickSwitcher
+          notes={sortedNotes}
+          onSelectNote={(id) => {
+            setActiveNoteId(id);
+            setShowGraph(false);
+            setMobileSidebarOpen(false);
+          }}
+          onCreateNote={(title) => handleCreateNote(title)}
+          onClose={() => setQuickSwitcherOpen(false)}
+        />
+      )}
 
       {toastMessage && (
         <div className="toast-banner" role="status" aria-live="polite">
