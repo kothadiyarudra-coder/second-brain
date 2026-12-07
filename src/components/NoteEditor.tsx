@@ -1,17 +1,21 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { EditorViewMode, Note, SaveStatus } from '../types/note';
 import { countWords, formatRelativeTime, toggleTaskAtLine } from '../utils/markdown';
+import { BacklinksPanel } from './BacklinksPanel';
 import { MarkdownPreview } from './MarkdownPreview';
 
 interface NoteEditorProps {
   note: Note;
+  allNotes: Note[];
   viewMode: EditorViewMode;
   saveStatus: SaveStatus;
   saveError: string | null;
   onChangeViewMode: (mode: EditorViewMode) => void;
   onUpdateNote: (id: string, patch: Partial<Pick<Note, 'title' | 'content' | 'tags' | 'pinned'>>) => void;
   onDeleteNote: (id: string) => void;
+  onSelectNote: (id: string) => void;
   onWikiLinkClick: (title: string) => void;
+  onLinkMention: (sourceNoteId: string, targetTitle: string) => void;
   onManualSave: () => void;
 }
 
@@ -116,18 +120,73 @@ const FORMAT_ACTIONS: FormatAction[] = [
 
 export function NoteEditor({
   note,
+  allNotes,
   viewMode,
   saveStatus,
   saveError,
   onChangeViewMode,
   onUpdateNote,
   onDeleteNote,
+  onSelectNote,
   onWikiLinkClick,
+  onLinkMention,
   onManualSave,
 }: NoteEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [tagInput, setTagInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [wikiMatch, setWikiMatch] = useState<{
+    query: string;
+    startIdx: number;
+    cursorIdx: number;
+  } | null>(null);
+  const [wikiSelectedIdx, setWikiSelectedIdx] = useState(0);
+
+  const wikiSuggestions = useMemo(() => {
+    if (!wikiMatch) return [];
+    const q = wikiMatch.query.trim().toLowerCase();
+    return allNotes
+      .filter((n) => n.id !== note.id && n.title.trim().length > 0)
+      .filter((n) => !q || n.title.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [allNotes, note.id, wikiMatch]);
+
+  const updateWikiAutocomplete = (value: string, cursorPos: number) => {
+    const beforeCursor = value.slice(0, cursorPos);
+    const openIdx = beforeCursor.lastIndexOf('[[');
+    if (openIdx === -1) {
+      setWikiMatch(null);
+      return;
+    }
+    const between = beforeCursor.slice(openIdx + 2);
+    if (between.includes(']]') || between.includes('\n')) {
+      setWikiMatch(null);
+      return;
+    }
+    setWikiMatch({ query: between, startIdx: openIdx, cursorIdx: cursorPos });
+    setWikiSelectedIdx(0);
+  };
+
+  const insertWikiSuggestion = (title: string) => {
+    if (!wikiMatch) return;
+    const el = textareaRef.current;
+    const value = note.content;
+    const replacement = `[[${title}]]`;
+    const nextValue =
+      value.slice(0, wikiMatch.startIdx) +
+      replacement +
+      value.slice(wikiMatch.cursorIdx);
+    const nextCursor = wikiMatch.startIdx + replacement.length;
+    onUpdateNote(note.id, { content: nextValue });
+    setWikiMatch(null);
+
+    if (el) {
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  };
 
   const applyFormat = (action: FormatAction) => {
     const el = textareaRef.current;
@@ -143,6 +202,29 @@ export function NoteEditor({
   };
 
   const handleTextareaKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (wikiMatch && wikiSuggestions.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setWikiSelectedIdx((prev) => (prev + 1) % wikiSuggestions.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setWikiSelectedIdx((prev) => (prev - 1 + wikiSuggestions.length) % wikiSuggestions.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const chosen = wikiSuggestions[wikiSelectedIdx];
+        if (chosen) insertWikiSuggestion(chosen.title.trim());
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setWikiMatch(null);
+        return;
+      }
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       onManualSave();
@@ -312,16 +394,47 @@ export function NoteEditor({
 
       <div className={`editor-body mode-${viewMode}`}>
         {viewMode !== 'preview' && (
-          <textarea
-            ref={textareaRef}
-            className="editor-textarea"
-            value={note.content}
-            onChange={(e) => onUpdateNote(note.id, { content: e.target.value })}
-            onKeyDown={handleTextareaKeyDown}
-            placeholder="Write your note in Markdown... Use [[Note Title]] to link ideas."
-            aria-label="Note content"
-            spellCheck
-          />
+          <div className="editor-input-wrap">
+            <textarea
+              ref={textareaRef}
+              className="editor-textarea"
+              value={note.content}
+              onChange={(e) => {
+                onUpdateNote(note.id, { content: e.target.value });
+                updateWikiAutocomplete(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) => updateWikiAutocomplete(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onKeyDown={handleTextareaKeyDown}
+              placeholder="Write your note in Markdown... Use [[Note Title]] to link ideas."
+              aria-label="Note content"
+              spellCheck
+            />
+            {wikiMatch && wikiSuggestions.length > 0 && (
+              <div className="wiki-autocomplete" role="listbox" aria-label="Link to note">
+                <div className="wiki-autocomplete-header">Link to note</div>
+                {wikiSuggestions.map((candidate, idx) => (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === wikiSelectedIdx}
+                    className={`wiki-autocomplete-item ${idx === wikiSelectedIdx ? 'is-selected' : ''}`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertWikiSuggestion(candidate.title.trim());
+                    }}
+                  >
+                    <span className="wiki-ac-title">{candidate.title}</span>
+                    {candidate.tags.length > 0 && (
+                      <span className="wiki-ac-tags">
+                        {candidate.tags.slice(0, 2).map((t) => `#${t}`).join(' ')}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {viewMode !== 'edit' && (
@@ -334,6 +447,14 @@ export function NoteEditor({
           </div>
         )}
       </div>
+
+      <BacklinksPanel
+        note={note}
+        allNotes={allNotes}
+        onSelectNote={onSelectNote}
+        onCreateNoteFromLink={onWikiLinkClick}
+        onLinkMention={onLinkMention}
+      />
 
       <footer className="editor-footer">
         <div className="footer-left">
