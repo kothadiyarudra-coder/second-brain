@@ -16,6 +16,7 @@ interface NoteEditorProps {
   onSelectNote: (id: string) => void;
   onWikiLinkClick: (title: string) => void;
   onLinkMention: (sourceNoteId: string, targetTitle: string) => void;
+  onExportMarkdown: (note: Note) => void;
   onManualSave: () => void;
 }
 
@@ -130,6 +131,7 @@ export function NoteEditor({
   onSelectNote,
   onWikiLinkClick,
   onLinkMention,
+  onExportMarkdown,
   onManualSave,
 }: NoteEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -307,6 +309,15 @@ export function NoteEditor({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              className="icon-btn"
+              title="Export note as Markdown (.md)"
+              onClick={() => onExportMarkdown(note)}
+            >
+              ↓ .md
+            </button>
 
             <button
               type="button"
