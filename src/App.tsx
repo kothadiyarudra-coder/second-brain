@@ -1,23 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GraphView } from './components/GraphView';
+import { HistoryModal } from './components/HistoryModal';
 import { NoteEditor } from './components/NoteEditor';
 import { QuickSwitcher } from './components/QuickSwitcher';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { Sidebar } from './components/Sidebar';
 import { TasksView } from './components/TasksView';
 import { TemplatePicker } from './components/TemplatePicker';
+import { TrashModal } from './components/TrashModal';
 import {
   NOTES_STORAGE_KEY,
+  appendNoteSnapshot,
   createExportPayload,
   getStorageBytesUsed,
   loadActiveNoteId,
+  loadAllSnapshots,
   loadNotes,
   loadTheme,
+  loadTrashedNotes,
   parseImportPayload,
   saveActiveNoteId,
   saveNotes,
   saveTheme,
+  saveTrashedNotes,
 } from './storage/notesStorage';
-import type { EditorViewMode, Note, SaveStatus, ThemeMode } from './types/note';
+import type {
+  EditorViewMode,
+  Note,
+  NoteSnapshot,
+  SaveStatus,
+  ThemeMode,
+  TrashedNote,
+} from './types/note';
 import { linkFirstMentionInContent } from './utils/links';
 import { toggleTaskAtLine } from './utils/markdown';
 import { extractTasksFromNotes } from './utils/tasks';
@@ -66,6 +80,13 @@ function App() {
   const [workspaceView, setWorkspaceView] = useState<'editor' | 'graph' | 'tasks'>('editor');
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [trashedNotes, setTrashedNotes] = useState<TrashedNote[]>(() => loadTrashedNotes());
+  const [snapshots, setSnapshots] = useState<NoteSnapshot[]>(() => loadAllSnapshots());
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [lastDeletedId, setLastDeletedId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -230,6 +251,12 @@ function App() {
       } else if (event.altKey && event.key.toLowerCase() === 'd') {
         event.preventDefault();
         handleOpenDailyNote();
+      } else if (event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setFocusMode((prev) => !prev);
+      } else if ((event.ctrlKey || event.metaKey) && event.key === '/') {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -250,16 +277,90 @@ function App() {
 
   const handleDeleteNote = useCallback(
     (id: string) => {
+      const target = latestNotesRef.current.find((n) => n.id === id);
       const remaining = latestNotesRef.current.filter((n) => n.id !== id);
       setNotes(remaining);
       flushSave(remaining);
+
+      if (target) {
+        const trashedItem: TrashedNote = {
+          ...target,
+          deletedAt: new Date().toISOString(),
+        };
+        const nextTrashed = [trashedItem, ...trashedNotes.filter((t) => t.id !== id)];
+        setTrashedNotes(nextTrashed);
+        saveTrashedNotes(nextTrashed);
+        setLastDeletedId(id);
+      }
+
       if (activeNoteId === id) {
         const nextActive = sortNotes(remaining)[0]?.id ?? null;
         setActiveNoteId(nextActive);
       }
-      showToast('Note deleted');
+      showToast('Moved note to Trash');
     },
-    [activeNoteId, flushSave, showToast],
+    [activeNoteId, flushSave, showToast, trashedNotes],
+  );
+
+  const handleRestoreTrashedNote = useCallback(
+    (id: string) => {
+      const item = trashedNotes.find((t) => t.id === id);
+      if (!item) return;
+      const { deletedAt: _deletedAt, ...restoredNote } = item;
+      const nextNotes = [
+        { ...restoredNote, updatedAt: new Date().toISOString() },
+        ...latestNotesRef.current.filter((n) => n.id !== id),
+      ];
+      const nextTrashed = trashedNotes.filter((t) => t.id !== id);
+      setNotes(nextNotes);
+      flushSave(nextNotes);
+      setTrashedNotes(nextTrashed);
+      saveTrashedNotes(nextTrashed);
+      setActiveNoteId(restoredNote.id);
+      setWorkspaceView('editor');
+      setLastDeletedId(null);
+      showToast('Note restored');
+    },
+    [flushSave, showToast, trashedNotes],
+  );
+
+  const handlePermanentDelete = useCallback(
+    (id: string) => {
+      const nextTrashed = trashedNotes.filter((t) => t.id !== id);
+      setTrashedNotes(nextTrashed);
+      saveTrashedNotes(nextTrashed);
+      showToast('Note permanently deleted');
+    },
+    [showToast, trashedNotes],
+  );
+
+  const handleEmptyTrash = useCallback(() => {
+    setTrashedNotes([]);
+    saveTrashedNotes([]);
+    showToast('Trash emptied');
+  }, [showToast]);
+
+  const handleSaveSnapshot = useCallback(
+    (note: Note) => {
+      const next = appendNoteSnapshot(snapshots, note);
+      setSnapshots(next);
+    },
+    [snapshots],
+  );
+
+  const handleRestoreSnapshot = useCallback(
+    (snapshot: NoteSnapshot) => {
+      const now = new Date().toISOString();
+      const nextNotes = latestNotesRef.current.map((n) =>
+        n.id === snapshot.noteId
+          ? { ...n, title: snapshot.title, content: snapshot.content, updatedAt: now }
+          : n,
+      );
+      setNotes(nextNotes);
+      flushSave(nextNotes);
+      showToast('Restored snapshot');
+    },
+    [flushSave, showToast],
   );
 
   const handleWikiLinkClick = useCallback(
@@ -412,44 +513,54 @@ function App() {
     [notes, activeNoteId],
   );
 
+  const activeNoteSnapshots = useMemo(
+    () => (activeNote ? snapshots.filter((s) => s.noteId === activeNote.id) : []),
+    [snapshots, activeNote],
+  );
+
   return (
-    <div className="app-shell">
-      <div className={`sidebar-drawer ${mobileSidebarOpen ? 'is-open' : ''}`}>
-        <Sidebar
-          notes={notes}
-          filteredNotes={filteredNotes}
-          activeNoteId={activeNoteId}
-          searchQuery={searchQuery}
-          selectedTag={selectedTag}
-          allTags={allTags}
-          theme={theme}
-          storageBytes={storageBytes}
-          showGraph={workspaceView === 'graph'}
-          showTasks={workspaceView === 'tasks'}
-          openTasksCount={openTasksCount}
-          searchInputRef={searchInputRef}
-          onSearchChange={setSearchQuery}
-          onSelectTag={setSelectedTag}
-          onSelectNote={(id) => {
-            setActiveNoteId(id);
-            setWorkspaceView('editor');
-            setMobileSidebarOpen(false);
-          }}
-          onCreateNote={() => handleCreateNote()}
-          onOpenDailyNote={handleOpenDailyNote}
-          onOpenTemplates={() => setTemplatePickerOpen(true)}
-          onToggleTasks={() =>
-            setWorkspaceView((prev) => (prev === 'tasks' ? 'editor' : 'tasks'))
-          }
-          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          onToggleGraph={() =>
-            setWorkspaceView((prev) => (prev === 'graph' ? 'editor' : 'graph'))
-          }
-          onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-          onExportNotes={handleExportNotes}
-          onImportNotes={handleImportNotes}
-        />
-      </div>
+    <div className={`app-shell ${focusMode ? 'is-focus-mode' : ''}`}>
+      {!focusMode && (
+        <div className={`sidebar-drawer ${mobileSidebarOpen ? 'is-open' : ''}`}>
+          <Sidebar
+            notes={notes}
+            filteredNotes={filteredNotes}
+            activeNoteId={activeNoteId}
+            searchQuery={searchQuery}
+            selectedTag={selectedTag}
+            allTags={allTags}
+            theme={theme}
+            storageBytes={storageBytes}
+            showGraph={workspaceView === 'graph'}
+            showTasks={workspaceView === 'tasks'}
+            openTasksCount={openTasksCount}
+            trashedCount={trashedNotes.length}
+            searchInputRef={searchInputRef}
+            onSearchChange={setSearchQuery}
+            onSelectTag={setSelectedTag}
+            onSelectNote={(id) => {
+              setActiveNoteId(id);
+              setWorkspaceView('editor');
+              setMobileSidebarOpen(false);
+            }}
+            onCreateNote={() => handleCreateNote()}
+            onOpenDailyNote={handleOpenDailyNote}
+            onOpenTemplates={() => setTemplatePickerOpen(true)}
+            onToggleTasks={() =>
+              setWorkspaceView((prev) => (prev === 'tasks' ? 'editor' : 'tasks'))
+            }
+            onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onToggleGraph={() =>
+              setWorkspaceView((prev) => (prev === 'graph' ? 'editor' : 'graph'))
+            }
+            onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+            onOpenTrash={() => setTrashOpen(true)}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+            onExportNotes={handleExportNotes}
+            onImportNotes={handleImportNotes}
+          />
+        </div>
+      )}
 
       {mobileSidebarOpen && (
         <div
@@ -503,9 +614,12 @@ function App() {
             note={activeNote}
             allNotes={notes}
             viewMode={viewMode}
+            focusMode={focusMode}
             saveStatus={saveStatus}
             saveError={saveError}
             onChangeViewMode={setViewMode}
+            onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+            onOpenHistory={() => setHistoryOpen(true)}
             onUpdateNote={handleUpdateNote}
             onDeleteNote={handleDeleteNote}
             onSelectNote={(id) => {
@@ -517,7 +631,8 @@ function App() {
             onExportMarkdown={handleExportMarkdown}
             onManualSave={() => {
               flushSave(latestNotesRef.current);
-              showToast('Saved locally');
+              handleSaveSnapshot(activeNote);
+              showToast('Saved locally & snapshot recorded');
             }}
           />
         ) : (
@@ -560,9 +675,45 @@ function App() {
         />
       )}
 
+      {trashOpen && (
+        <TrashModal
+          trashedNotes={trashedNotes}
+          onRestoreNote={handleRestoreTrashedNote}
+          onPermanentDelete={handlePermanentDelete}
+          onEmptyTrash={handleEmptyTrash}
+          onClose={() => setTrashOpen(false)}
+        />
+      )}
+
+      {historyOpen && activeNote && (
+        <HistoryModal
+          noteTitle={activeNote.title}
+          snapshots={activeNoteSnapshots}
+          onSaveSnapshotNow={() => {
+            handleSaveSnapshot(activeNote);
+            showToast('Snapshot saved');
+          }}
+          onRestoreSnapshot={handleRestoreSnapshot}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+
+      {shortcutsOpen && (
+        <ShortcutsModal onClose={() => setShortcutsOpen(false)} />
+      )}
+
       {toastMessage && (
         <div className="toast-banner" role="status" aria-live="polite">
-          {toastMessage}
+          <span>{toastMessage}</span>
+          {lastDeletedId && toastMessage === 'Moved note to Trash' && (
+            <button
+              type="button"
+              className="toast-undo-btn"
+              onClick={() => handleRestoreTrashedNote(lastDeletedId)}
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
     </div>

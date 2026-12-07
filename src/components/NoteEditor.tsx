@@ -8,9 +8,12 @@ interface NoteEditorProps {
   note: Note;
   allNotes: Note[];
   viewMode: EditorViewMode;
+  focusMode: boolean;
   saveStatus: SaveStatus;
   saveError: string | null;
   onChangeViewMode: (mode: EditorViewMode) => void;
+  onToggleFocusMode: () => void;
+  onOpenHistory: () => void;
   onUpdateNote: (id: string, patch: Partial<Pick<Note, 'title' | 'content' | 'tags' | 'pinned'>>) => void;
   onDeleteNote: (id: string) => void;
   onSelectNote: (id: string) => void;
@@ -123,9 +126,12 @@ export function NoteEditor({
   note,
   allNotes,
   viewMode,
+  focusMode,
   saveStatus,
   saveError,
   onChangeViewMode,
+  onToggleFocusMode,
+  onOpenHistory,
   onUpdateNote,
   onDeleteNote,
   onSelectNote,
@@ -313,6 +319,24 @@ export function NoteEditor({
             <button
               type="button"
               className="icon-btn"
+              title="Revision history"
+              onClick={onOpenHistory}
+            >
+              History
+            </button>
+
+            <button
+              type="button"
+              className={`icon-btn ${focusMode ? 'is-pinned' : ''}`}
+              title="Toggle Focus Mode (Alt+F)"
+              onClick={onToggleFocusMode}
+            >
+              {focusMode ? 'Exit Focus' : 'Focus'}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
               title="Export note as Markdown (.md)"
               onClick={() => onExportMarkdown(note)}
             >
@@ -459,13 +483,15 @@ export function NoteEditor({
         )}
       </div>
 
-      <BacklinksPanel
-        note={note}
-        allNotes={allNotes}
-        onSelectNote={onSelectNote}
-        onCreateNoteFromLink={onWikiLinkClick}
-        onLinkMention={onLinkMention}
-      />
+      {!focusMode && (
+        <BacklinksPanel
+          note={note}
+          allNotes={allNotes}
+          onSelectNote={onSelectNote}
+          onCreateNoteFromLink={onWikiLinkClick}
+          onLinkMention={onLinkMention}
+        />
+      )}
 
       <footer className="editor-footer">
         <div className="footer-left">

@@ -14,6 +14,7 @@ interface SidebarProps {
   showGraph: boolean;
   showTasks: boolean;
   openTasksCount: number;
+  trashedCount: number;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onSearchChange: (query: string) => void;
   onSelectTag: (tag: string | null) => void;
@@ -25,6 +26,8 @@ interface SidebarProps {
   onToggleTheme: () => void;
   onToggleGraph: () => void;
   onOpenQuickSwitcher: () => void;
+  onOpenTrash: () => void;
+  onOpenShortcuts: () => void;
   onExportNotes: () => void;
   onImportNotes: (file: File) => void;
 }
@@ -46,6 +49,7 @@ export function Sidebar({
   showGraph,
   showTasks,
   openTasksCount,
+  trashedCount,
   searchInputRef,
   onSearchChange,
   onSelectTag,
@@ -57,6 +61,8 @@ export function Sidebar({
   onToggleTheme,
   onToggleGraph,
   onOpenQuickSwitcher,
+  onOpenTrash,
+  onOpenShortcuts,
   onExportNotes,
   onImportNotes,
 }: SidebarProps) {
@@ -79,6 +85,15 @@ export function Sidebar({
             <h1>Second Brain</h1>
           </div>
           <div className="brand-actions">
+            <button
+              type="button"
+              className="theme-btn"
+              onClick={onOpenShortcuts}
+              title="Keyboard Shortcuts (Ctrl+/)"
+              aria-label="Keyboard Shortcuts"
+            >
+              ?
+            </button>
             <button
               type="button"
               className="theme-btn"
@@ -247,9 +262,17 @@ export function Sidebar({
 
       <div className="sidebar-footer">
         <div className="storage-meta" title="Stored locally in browser localStorage">
-          Local storage: {formatBytes(storageBytes)}
+          {formatBytes(storageBytes)}
         </div>
         <div className="storage-actions">
+          <button
+            type="button"
+            className="footer-action-btn"
+            onClick={onOpenTrash}
+            title="Open Trash"
+          >
+            Trash{trashedCount > 0 ? ` (${trashedCount})` : ''}
+          </button>
           <button
             type="button"
             className="footer-action-btn"

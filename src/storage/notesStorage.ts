@@ -1,4 +1,10 @@
-import type { Note, NotesExportPayload, ThemeMode } from '../types/note';
+import type {
+  Note,
+  NoteSnapshot,
+  NotesExportPayload,
+  ThemeMode,
+  TrashedNote,
+} from '../types/note';
 
 export const NOTES_STORAGE_KEY = 'second-brain.notes.v1';
 const INITIALIZED_KEY = 'second-brain.initialized.v1';
@@ -192,4 +198,87 @@ export function parseImportPayload(jsonText: string): Note[] {
     }
   }
   throw new Error('Invalid backup format. Expected a JSON notes array or export payload.');
+}
+
+const TRASH_STORAGE_KEY = 'second-brain.trash.v1';
+const HISTORY_STORAGE_KEY = 'second-brain.history.v1';
+const MAX_SNAPSHOTS_PER_NOTE = 10;
+
+export function loadTrashedNotes(): TrashedNote[] {
+  try {
+    const raw = window.localStorage.getItem(TRASH_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is TrashedNote =>
+        isValidNote(item) && typeof (item as { deletedAt?: unknown }).deletedAt === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveTrashedNotes(trashed: TrashedNote[]): void {
+  try {
+    window.localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(trashed));
+  } catch {
+    // Ignore storage quota issues for trash
+  }
+}
+
+export function loadAllSnapshots(): NoteSnapshot[] {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is NoteSnapshot =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as NoteSnapshot).id === 'string' &&
+        typeof (item as NoteSnapshot).noteId === 'string' &&
+        typeof (item as NoteSnapshot).title === 'string' &&
+        typeof (item as NoteSnapshot).content === 'string' &&
+        typeof (item as NoteSnapshot).savedAt === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveAllSnapshots(snapshots: NoteSnapshot[]): void {
+  try {
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(snapshots));
+  } catch {
+    // Ignore storage quota issues for history
+  }
+}
+
+export function appendNoteSnapshot(
+  existing: NoteSnapshot[],
+  note: Note,
+): NoteSnapshot[] {
+  const noteSnapshots = existing.filter((s) => s.noteId === note.id);
+  const latest = noteSnapshots[0];
+
+  // Skip if identical to the most recent snapshot for this note
+  if (latest && latest.title === note.title && latest.content === note.content) {
+    return existing;
+  }
+
+  const nextSnapshot: NoteSnapshot = {
+    id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    noteId: note.id,
+    title: note.title,
+    content: note.content,
+    savedAt: new Date().toISOString(),
+  };
+
+  const updatedForNote = [nextSnapshot, ...noteSnapshots].slice(0, MAX_SNAPSHOTS_PER_NOTE);
+  const others = existing.filter((s) => s.noteId !== note.id);
+  const merged = [...updatedForNote, ...others];
+  saveAllSnapshots(merged);
+  return merged;
 }
