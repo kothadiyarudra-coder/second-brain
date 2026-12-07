@@ -32,6 +32,7 @@ import type {
   ThemeMode,
   TrashedNote,
 } from './types/note';
+import { extractNoteEntities } from './utils/entities';
 import { linkFirstMentionInContent } from './utils/links';
 import { toggleTaskAtLine } from './utils/markdown';
 import { extractTasksFromNotes } from './utils/tasks';
@@ -498,7 +499,8 @@ function App() {
       return (
         note.title.toLowerCase().includes(q) ||
         note.content.toLowerCase().includes(q) ||
-        note.tags.some((t) => t.toLowerCase().includes(q))
+        note.tags.some((t) => t.toLowerCase().includes(q)) ||
+        extractNoteEntities(note).allTerms.some((term) => term.toLowerCase().includes(q))
       );
     });
   }, [sortedNotes, searchQuery, selectedTag]);
@@ -628,6 +630,12 @@ function App() {
             }}
             onWikiLinkClick={handleWikiLinkClick}
             onLinkMention={handleLinkMention}
+            onSearchEntity={(term) => {
+              setSearchQuery(term);
+              setSelectedTag(null);
+              setMobileSidebarOpen(true);
+              searchInputRef.current?.focus();
+            }}
             onExportMarkdown={handleExportMarkdown}
             onManualSave={() => {
               flushSave(latestNotesRef.current);

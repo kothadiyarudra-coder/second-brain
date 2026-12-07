@@ -19,6 +19,7 @@ interface NoteEditorProps {
   onSelectNote: (id: string) => void;
   onWikiLinkClick: (title: string) => void;
   onLinkMention: (sourceNoteId: string, targetTitle: string) => void;
+  onSearchEntity: (term: string) => void;
   onExportMarkdown: (note: Note) => void;
   onManualSave: () => void;
 }
@@ -137,6 +138,7 @@ export function NoteEditor({
   onSelectNote,
   onWikiLinkClick,
   onLinkMention,
+  onSearchEntity,
   onExportMarkdown,
   onManualSave,
 }: NoteEditorProps) {
@@ -490,6 +492,7 @@ export function NoteEditor({
           onSelectNote={onSelectNote}
           onCreateNoteFromLink={onWikiLinkClick}
           onLinkMention={onLinkMention}
+          onSearchEntity={onSearchEntity}
         />
       )}
 

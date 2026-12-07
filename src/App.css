@@ -1680,3 +1680,46 @@
     border-bottom: 1px solid var(--border);
   }
 }
+
+/* Auto-Extracted Entities & Graph Auto-Links */
+.entity-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.entity-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.entity-pill.is-entity {
+  border-color: rgba(91, 70, 246, 0.35);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.entity-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.graph-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.graph-edge.kind-auto {
+  stroke-dasharray: 5 4;
+}

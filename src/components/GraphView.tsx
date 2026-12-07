@@ -20,6 +20,8 @@ interface PositionedNode {
 
 const CANVAS_WIDTH = 900;
 const CANVAS_HEIGHT = 560;
+const MIN_ZOOM = 0.45;
+const MAX_ZOOM = 2.5;
 
 function computeInitialPositions(
   nodes: ReturnType<typeof buildKnowledgeGraph>['nodes'],
@@ -43,14 +45,12 @@ function computeInitialPositions(
 
   if (count <= 2) return positions;
 
-  // Lightweight deterministic force-directed relaxation
   for (let iter = 0; iter < 90; iter++) {
     const forces: Record<string, { fx: number; fy: number }> = {};
     for (const n of nodes) {
       forces[n.id] = { fx: 0, fy: 0 };
     }
 
-    // Repulsion between all pairs
     for (let i = 0; i < count; i++) {
       for (let j = i + 1; j < count; j++) {
         const a = nodes[i];
@@ -69,7 +69,6 @@ function computeInitialPositions(
       }
     }
 
-    // Spring attraction along edges
     for (const edge of edges) {
       const pA = positions[edge.sourceId];
       const pB = positions[edge.targetId];
@@ -77,7 +76,7 @@ function computeInitialPositions(
       const dx = pB.x - pA.x;
       const dy = pB.y - pA.y;
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const ideal = 165;
+      const ideal = edge.kind === 'explicit' ? 160 : 200;
       const spring = (dist - ideal) * 0.04;
       const fx = (dx / dist) * spring;
       const fy = (dy / dist) * spring;
@@ -87,7 +86,6 @@ function computeInitialPositions(
       forces[edge.targetId].fy -= fy;
     }
 
-    // Gentle gravity toward center + clamping
     for (const n of nodes) {
       const p = positions[n.id];
       forces[n.id].fx += (cx - p.x) * 0.012;
@@ -107,7 +105,11 @@ export function GraphView({
   onSelectNote,
   onClose,
 }: GraphViewProps) {
-  const { nodes, edges } = useMemo(() => buildKnowledgeGraph(notes), [notes]);
+  const [includeAutoLinks, setIncludeAutoLinks] = useState(true);
+  const { nodes, edges } = useMemo(
+    () => buildKnowledgeGraph(notes, includeAutoLinks),
+    [notes, includeAutoLinks],
+  );
   const initialPositions = useMemo(
     () => computeInitialPositions(nodes, edges),
     [nodes, edges],
@@ -117,7 +119,11 @@ export function GraphView({
     Record<string, { x: number; y: number }>
   >({});
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const draggingRef = useRef<{ id: string; moved: boolean } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+
+  const draggingNodeRef = useRef<{ id: string; moved: boolean } | null>(null);
+  const panningRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const positionedNodes: PositionedNode[] = useMemo(
@@ -151,35 +157,75 @@ export function GraphView({
     return set;
   }, [hoveredNodeId, edges]);
 
+  const explicitCount = edges.filter((e) => e.kind === 'explicit').length;
+  const autoCount = edges.filter((e) => e.kind === 'auto').length;
   const orphanCount = nodes.filter((n) => n.degree === 0).length;
 
-  const toSvgCoords = (clientX: number, clientY: number) => {
+  const toWorldCoords = (clientX: number, clientY: number) => {
     const svg = svgRef.current;
     if (!svg) return null;
     const rect = svg.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
+    const svgX = ((clientX - rect.left) / rect.width) * CANVAS_WIDTH;
+    const svgY = ((clientY - rect.top) / rect.height) * CANVAS_HEIGHT;
     return {
-      x: ((clientX - rect.left) / rect.width) * CANVAS_WIDTH,
-      y: ((clientY - rect.top) / rect.height) * CANVAS_HEIGHT,
+      x: (svgX - pan.x) / zoom,
+      y: (svgY - pan.y) / zoom,
+    };
+  };
+
+  const handlePointerDownCanvas = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingNodeRef.current) return;
+    panningRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: pan.x,
+      originY: pan.y,
     };
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingRef.current) return;
-    const coords = toSvgCoords(event.clientX, event.clientY);
-    if (!coords) return;
-    draggingRef.current.moved = true;
-    const clampedX = Math.max(50, Math.min(CANVAS_WIDTH - 50, coords.x));
-    const clampedY = Math.max(40, Math.min(CANVAS_HEIGHT - 40, coords.y));
-    const nodeId = draggingRef.current.id;
-    setDragOverrides((prev) => ({
-      ...prev,
-      [nodeId]: { x: clampedX, y: clampedY },
-    }));
+    if (draggingNodeRef.current) {
+      const coords = toWorldCoords(event.clientX, event.clientY);
+      if (!coords) return;
+      draggingNodeRef.current.moved = true;
+      const nodeId = draggingNodeRef.current.id;
+      setDragOverrides((prev) => ({
+        ...prev,
+        [nodeId]: { x: coords.x, y: coords.y },
+      }));
+      return;
+    }
+
+    if (panningRef.current && svgRef.current) {
+      const rect = svgRef.current.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const scaleX = CANVAS_WIDTH / rect.width;
+      const scaleY = CANVAS_HEIGHT / rect.height;
+      const dx = (event.clientX - panningRef.current.startX) * scaleX;
+      const dy = (event.clientY - panningRef.current.startY) * scaleY;
+      setPan({
+        x: panningRef.current.originX + dx,
+        y: panningRef.current.originY + dy,
+      });
+    }
   };
 
   const handlePointerUp = () => {
-    draggingRef.current = null;
+    draggingNodeRef.current = null;
+    panningRef.current = null;
+  };
+
+  const handleWheel = (event: React.WheelEvent<SVGSVGElement>) => {
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.12 : 0.9;
+    setZoom((prev) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((prev * factor).toFixed(2)))));
+  };
+
+  const handleResetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setDragOverrides({});
   };
 
   return (
@@ -188,19 +234,44 @@ export function GraphView({
         <div>
           <h2>Knowledge Graph</h2>
           <p className="graph-stats">
-            {nodes.length} note{nodes.length === 1 ? '' : 's'} · {edges.length} connection
-            {edges.length === 1 ? '' : 's'} · {orphanCount} unlinked
+            {nodes.length} notes · {explicitCount} wiki links · {autoCount} auto-discovered · {orphanCount} unlinked
           </p>
         </div>
         <div className="graph-actions">
-          <button
-            type="button"
-            className="ghost-btn"
-            onClick={() => setDragOverrides({})}
-            disabled={Object.keys(dragOverrides).length === 0}
-          >
-            Reset Layout
-          </button>
+          <label className="graph-toggle-label">
+            <input
+              type="checkbox"
+              checked={includeAutoLinks}
+              onChange={(e) => setIncludeAutoLinks(e.target.checked)}
+            />
+            <span>Auto-links</span>
+          </label>
+          <div className="view-mode-group" role="group" aria-label="Graph zoom controls">
+            <button
+              type="button"
+              className="mode-btn"
+              title="Zoom out"
+              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z * 0.85).toFixed(2))))}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="mode-btn"
+              title="Reset zoom & layout"
+              onClick={handleResetView}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className="mode-btn"
+              title="Zoom in"
+              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.15).toFixed(2))))}
+            >
+              +
+            </button>
+          </div>
           <button type="button" className="icon-btn" onClick={onClose}>
             Back to Editor
           </button>
@@ -217,59 +288,68 @@ export function GraphView({
             ref={svgRef}
             className="graph-svg"
             viewBox={`0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}`}
+            onPointerDown={handlePointerDownCanvas}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerLeave={handlePointerUp}
+            onWheel={handleWheel}
           >
-            {edges.map((edge) => {
-              const source = positionById.get(edge.sourceId);
-              const target = positionById.get(edge.targetId);
-              if (!source || !target) return null;
-              const isHighlighted =
-                !neighborSet ||
-                (neighborSet.has(edge.sourceId) && neighborSet.has(edge.targetId));
+            <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+              {edges.map((edge) => {
+                const source = positionById.get(edge.sourceId);
+                const target = positionById.get(edge.targetId);
+                if (!source || !target) return null;
+                const isHighlighted =
+                  !neighborSet ||
+                  (neighborSet.has(edge.sourceId) && neighborSet.has(edge.targetId));
 
-              return (
-                <line
-                  key={`${edge.sourceId}-${edge.targetId}`}
-                  x1={source.x}
-                  y1={source.y}
-                  x2={target.x}
-                  y2={target.y}
-                  className={`graph-edge ${isHighlighted ? 'is-highlighted' : 'is-dimmed'}`}
-                />
-              );
-            })}
+                return (
+                  <line
+                    key={`${edge.sourceId}-${edge.targetId}`}
+                    x1={source.x}
+                    y1={source.y}
+                    x2={target.x}
+                    y2={target.y}
+                    className={`graph-edge kind-${edge.kind} ${isHighlighted ? 'is-highlighted' : 'is-dimmed'}`}
+                  >
+                    {edge.kind === 'auto' && edge.sharedEntities && (
+                      <title>Auto-linked via: {edge.sharedEntities.join(', ')}</title>
+                    )}
+                  </line>
+                );
+              })}
 
-            {positionedNodes.map((node) => {
-              const isActive = node.id === activeNoteId;
-              const isDimmed = neighborSet !== null && !neighborSet.has(node.id);
-              const radius = 8 + Math.min(node.degree, 6) * 2.2;
+              {positionedNodes.map((node) => {
+                const isActive = node.id === activeNoteId;
+                const isDimmed = neighborSet !== null && !neighborSet.has(node.id);
+                const radius = 8 + Math.min(node.degree, 6) * 2.2;
 
-              return (
-                <g
-                  key={node.id}
-                  transform={`translate(${node.x}, ${node.y})`}
-                  className={`graph-node ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
-                  onPointerEnter={() => setHoveredNodeId(node.id)}
-                  onPointerLeave={() => setHoveredNodeId(null)}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    draggingRef.current = { id: node.id, moved: false };
-                  }}
-                  onClick={() => {
-                    if (draggingRef.current?.moved) return;
-                    onSelectNote(node.id);
-                    onClose();
-                  }}
-                >
-                  <circle r={radius} />
-                  <text y={radius + 15} textAnchor="middle">
-                    {node.title.length > 26 ? `${node.title.slice(0, 25)}…` : node.title}
-                  </text>
-                </g>
-              );
-            })}
+                return (
+                  <g
+                    key={node.id}
+                    transform={`translate(${node.x}, ${node.y})`}
+                    className={`graph-node ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                    onPointerEnter={() => setHoveredNodeId(node.id)}
+                    onPointerLeave={() => setHoveredNodeId(null)}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      draggingNodeRef.current = { id: node.id, moved: false };
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (draggingNodeRef.current?.moved) return;
+                      onSelectNote(node.id);
+                      onClose();
+                    }}
+                  >
+                    <circle r={radius} />
+                    <text y={radius + 15} textAnchor="middle">
+                      {node.title.length > 26 ? `${node.title.slice(0, 25)}…` : node.title}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
           </svg>
         )}
       </div>

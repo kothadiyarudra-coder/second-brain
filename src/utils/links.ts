@@ -1,4 +1,5 @@
 import type { Note } from '../types/note';
+import { extractNoteEntities } from './entities';
 
 export interface BacklinkItem {
   sourceNote: Note;
@@ -28,6 +29,8 @@ export interface GraphNode {
 export interface GraphEdge {
   sourceId: string;
   targetId: string;
+  kind: 'explicit' | 'auto';
+  sharedEntities?: string[];
 }
 
 const WIKI_LINK_RE = /\[\[([^\]]+)\]\]/g;
@@ -160,7 +163,10 @@ export function linkFirstMentionInContent(content: string, targetTitle: string):
   return updated.join('');
 }
 
-export function buildKnowledgeGraph(notes: Note[]): {
+export function buildKnowledgeGraph(
+  notes: Note[],
+  includeAutoLinks = true,
+): {
   nodes: GraphNode[];
   edges: GraphEdge[];
 } {
@@ -178,6 +184,7 @@ export function buildKnowledgeGraph(notes: Note[]): {
     degreeMap.set(note.id, 0);
   }
 
+  // 1. Explicit [[Wiki Link]] edges
   for (const note of notes) {
     const targets = extractWikiLinks(note.content);
     for (const targetTitle of targets) {
@@ -187,9 +194,58 @@ export function buildKnowledgeGraph(notes: Note[]): {
       const pairKey = [note.id, target.id].sort().join('::');
       if (!edgeSet.has(pairKey)) {
         edgeSet.add(pairKey);
-        edges.push({ sourceId: note.id, targetId: target.id });
+        edges.push({ sourceId: note.id, targetId: target.id, kind: 'explicit' });
         degreeMap.set(note.id, (degreeMap.get(note.id) ?? 0) + 1);
         degreeMap.set(target.id, (degreeMap.get(target.id) ?? 0) + 1);
+      }
+    }
+  }
+
+  // 2. Auto-discovered entity/topic edges
+  if (includeAutoLinks) {
+    const extractedById = new Map<string, Map<string, string>>();
+    for (const note of notes) {
+      const { allTerms } = extractNoteEntities(note);
+      const termMap = new Map<string, string>();
+      for (const term of allTerms) {
+        termMap.set(term.toLowerCase(), term);
+      }
+      extractedById.set(note.id, termMap);
+    }
+
+    for (let i = 0; i < notes.length; i++) {
+      for (let j = i + 1; j < notes.length; j++) {
+        const a = notes[i];
+        const b = notes[j];
+        const pairKey = [a.id, b.id].sort().join('::');
+        if (edgeSet.has(pairKey)) continue;
+
+        const termsA = extractedById.get(a.id);
+        const termsB = extractedById.get(b.id);
+        if (!termsA || !termsB) continue;
+
+        const shared: string[] = [];
+        for (const [lower, display] of termsA.entries()) {
+          if (termsB.has(lower)) {
+            shared.push(display);
+          }
+        }
+
+        const score = shared.reduce(
+          (acc, item) => acc + (item.includes(' ') ? 2 : 1),
+          0,
+        );
+        if (score >= 2 || shared.length >= 2) {
+          edgeSet.add(pairKey);
+          edges.push({
+            sourceId: a.id,
+            targetId: b.id,
+            kind: 'auto',
+            sharedEntities: shared.slice(0, 3),
+          });
+          degreeMap.set(a.id, (degreeMap.get(a.id) ?? 0) + 1);
+          degreeMap.set(b.id, (degreeMap.get(b.id) ?? 0) + 1);
+        }
       }
     }
   }

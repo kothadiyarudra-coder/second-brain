@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Note } from '../types/note';
+import { extractNoteEntities, findAutoConnections } from '../utils/entities';
 import {
   findBacklinks,
   findUnlinkedMentions,
@@ -12,6 +13,7 @@ interface BacklinksPanelProps {
   onSelectNote: (id: string) => void;
   onCreateNoteFromLink: (title: string) => void;
   onLinkMention: (sourceNoteId: string, targetTitle: string) => void;
+  onSearchEntity: (term: string) => void;
 }
 
 export function BacklinksPanel({
@@ -20,6 +22,7 @@ export function BacklinksPanel({
   onSelectNote,
   onCreateNoteFromLink,
   onLinkMention,
+  onSearchEntity,
 }: BacklinksPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -30,7 +33,27 @@ export function BacklinksPanel({
   );
   const outgoingLinks = useMemo(() => getOutgoingLinks(note, allNotes), [note, allNotes]);
 
-  const totalCount = backlinks.length + outgoingLinks.length + unlinkedMentions.length;
+  const extraction = useMemo(() => extractNoteEntities(note), [note]);
+
+  const explicitLinkedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const b of backlinks) ids.add(b.sourceNote.id);
+    for (const o of outgoingLinks) {
+      if (o.targetNote) ids.add(o.targetNote.id);
+    }
+    return ids;
+  }, [backlinks, outgoingLinks]);
+
+  const autoConnections = useMemo(
+    () => findAutoConnections(note, allNotes, explicitLinkedIds),
+    [note, allNotes, explicitLinkedIds],
+  );
+
+  const totalCount =
+    backlinks.length +
+    outgoingLinks.length +
+    unlinkedMentions.length +
+    autoConnections.length;
 
   return (
     <section className="backlinks-panel" aria-label="Note connections">
@@ -45,6 +68,7 @@ export function BacklinksPanel({
         </span>
         <span className="backlinks-summary">
           {backlinks.length} backlink{backlinks.length === 1 ? '' : 's'} · {outgoingLinks.length} outgoing
+          {autoConnections.length > 0 ? ` · ${autoConnections.length} auto-related` : ''}
           {unlinkedMentions.length > 0 ? ` · ${unlinkedMentions.length} unlinked` : ''}
         </span>
         <span className="backlinks-chevron">{collapsed ? '▸' : '▾'}</span>
@@ -109,6 +133,58 @@ export function BacklinksPanel({
               </ul>
             )}
           </div>
+
+          {autoConnections.length > 0 && (
+            <div className="connection-group">
+              <h3>Auto-Discovered ({autoConnections.length})</h3>
+              <ul className="connection-list">
+                {autoConnections.map((item) => (
+                  <li key={item.note.id} className="connection-item">
+                    <button
+                      type="button"
+                      className="connection-link"
+                      onClick={() => onSelectNote(item.note.id)}
+                    >
+                      {item.note.title.trim() || 'Untitled note'}
+                    </button>
+                    <p className="connection-snippet">
+                      Shared: {item.sharedEntities.join(', ')}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {extraction.allTerms.length > 0 && (
+            <div className="connection-group">
+              <h3>Detected Entities &amp; Topics</h3>
+              <div className="entity-pills">
+                {extraction.entities.map((entity) => (
+                  <button
+                    key={entity}
+                    type="button"
+                    className="entity-pill is-entity"
+                    title={`Search for "${entity}"`}
+                    onClick={() => onSearchEntity(entity)}
+                  >
+                    {entity}
+                  </button>
+                ))}
+                {extraction.topics.map((topic) => (
+                  <button
+                    key={topic}
+                    type="button"
+                    className="entity-pill"
+                    title={`Search for "${topic}"`}
+                    onClick={() => onSearchEntity(topic)}
+                  >
+                    {topic}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {unlinkedMentions.length > 0 && (
             <div className="connection-group">
