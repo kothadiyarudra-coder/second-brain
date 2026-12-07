@@ -12,11 +12,16 @@ interface SidebarProps {
   theme: ThemeMode;
   storageBytes: number;
   showGraph: boolean;
+  showTasks: boolean;
+  openTasksCount: number;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onSearchChange: (query: string) => void;
   onSelectTag: (tag: string | null) => void;
   onSelectNote: (id: string) => void;
   onCreateNote: () => void;
+  onOpenDailyNote: () => void;
+  onOpenTemplates: () => void;
+  onToggleTasks: () => void;
   onToggleTheme: () => void;
   onToggleGraph: () => void;
   onOpenQuickSwitcher: () => void;
@@ -39,11 +44,16 @@ export function Sidebar({
   theme,
   storageBytes,
   showGraph,
+  showTasks,
+  openTasksCount,
   searchInputRef,
   onSearchChange,
   onSelectTag,
   onSelectNote,
   onCreateNote,
+  onOpenDailyNote,
+  onOpenTemplates,
+  onToggleTasks,
   onToggleTheme,
   onToggleGraph,
   onOpenQuickSwitcher,
@@ -107,6 +117,33 @@ export function Sidebar({
           <span>+ New Note</span>
           <kbd>Alt+N</kbd>
         </button>
+
+        <div className="sidebar-quick-actions">
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={onOpenDailyNote}
+            title="Open or create today's daily note (Alt+D)"
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={onOpenTemplates}
+            title="Create note from template"
+          >
+            Templates
+          </button>
+          <button
+            type="button"
+            className={`quick-action-btn ${showTasks ? 'is-active' : ''}`}
+            onClick={onToggleTasks}
+            title="View tasks across all notes"
+          >
+            Tasks {openTasksCount > 0 ? `(${openTasksCount})` : ''}
+          </button>
+        </div>
 
         <div className="search-box">
           <input

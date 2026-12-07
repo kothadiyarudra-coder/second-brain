@@ -3,6 +3,8 @@ import { GraphView } from './components/GraphView';
 import { NoteEditor } from './components/NoteEditor';
 import { QuickSwitcher } from './components/QuickSwitcher';
 import { Sidebar } from './components/Sidebar';
+import { TasksView } from './components/TasksView';
+import { TemplatePicker } from './components/TemplatePicker';
 import {
   NOTES_STORAGE_KEY,
   createExportPayload,
@@ -17,6 +19,14 @@ import {
 } from './storage/notesStorage';
 import type { EditorViewMode, Note, SaveStatus, ThemeMode } from './types/note';
 import { linkFirstMentionInContent } from './utils/links';
+import { toggleTaskAtLine } from './utils/markdown';
+import { extractTasksFromNotes } from './utils/tasks';
+import {
+  NOTE_TEMPLATES,
+  formatNoteAsMarkdownFile,
+  getTodayDateKey,
+  type NoteTemplate,
+} from './utils/templates';
 import './App.css';
 
 function generateNoteId(): string {
@@ -53,8 +63,9 @@ function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [showGraph, setShowGraph] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<'editor' | 'graph' | 'tasks'>('editor');
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -150,7 +161,7 @@ function App() {
       const nextNotes = [newNote, ...latestNotesRef.current];
       setNotes(nextNotes);
       setActiveNoteId(newNote.id);
-      setShowGraph(false);
+      setWorkspaceView('editor');
       setSelectedTag(null);
       setSearchQuery('');
       setMobileSidebarOpen(false);
@@ -158,6 +169,50 @@ function App() {
     },
     [flushSave],
   );
+
+  const handleCreateFromTemplate = useCallback(
+    (template: NoteTemplate) => {
+      const now = new Date().toISOString();
+      const newNote: Note = {
+        id: generateNoteId(),
+        title: template.buildTitle(),
+        content: template.buildContent(),
+        tags: [...template.defaultTags],
+        pinned: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextNotes = [newNote, ...latestNotesRef.current];
+      setNotes(nextNotes);
+      setActiveNoteId(newNote.id);
+      setWorkspaceView('editor');
+      setSelectedTag(null);
+      setSearchQuery('');
+      setMobileSidebarOpen(false);
+      flushSave(nextNotes);
+      showToast(`Created "${template.name}"`);
+    },
+    [flushSave, showToast],
+  );
+
+  const handleOpenDailyNote = useCallback(() => {
+    const todayKey = getTodayDateKey();
+    const existing = latestNotesRef.current.find(
+      (n) => n.title.trim() === todayKey,
+    );
+    if (existing) {
+      setActiveNoteId(existing.id);
+      setWorkspaceView('editor');
+      setMobileSidebarOpen(false);
+      return;
+    }
+    const dailyTemplate = NOTE_TEMPLATES.find((t) => t.id === 'daily');
+    if (dailyTemplate) {
+      handleCreateFromTemplate(dailyTemplate);
+    } else {
+      handleCreateNote(todayKey);
+    }
+  }, [handleCreateFromTemplate, handleCreateNote]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -172,11 +227,14 @@ function App() {
       } else if (event.altKey && event.key.toLowerCase() === 'n') {
         event.preventDefault();
         handleCreateNote();
+      } else if (event.altKey && event.key.toLowerCase() === 'd') {
+        event.preventDefault();
+        handleOpenDailyNote();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCreateNote]);
+  }, [handleCreateNote, handleOpenDailyNote]);
 
   const handleUpdateNote = useCallback(
     (id: string, patch: Partial<Pick<Note, 'title' | 'content' | 'tags' | 'pinned'>>) => {
@@ -212,7 +270,7 @@ function App() {
       );
       if (existing) {
         setActiveNoteId(existing.id);
-        setShowGraph(false);
+        setWorkspaceView('editor');
         setMobileSidebarOpen(false);
       } else {
         handleCreateNote(title.trim());
@@ -220,6 +278,38 @@ function App() {
       }
     },
     [handleCreateNote, showToast],
+  );
+
+  const handleToggleTaskInNote = useCallback(
+    (noteId: string, lineIndex: number) => {
+      const now = new Date().toISOString();
+      const nextNotes = latestNotesRef.current.map((n) => {
+        if (n.id !== noteId) return n;
+        return {
+          ...n,
+          content: toggleTaskAtLine(n.content, lineIndex),
+          updatedAt: now,
+        };
+      });
+      setNotes(nextNotes);
+      flushSave(nextNotes);
+    },
+    [flushSave],
+  );
+
+  const handleExportMarkdown = useCallback(
+    (note: Note) => {
+      const { filename, content } = formatNoteAsMarkdownFile(note);
+      const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${filename}`);
+    },
+    [showToast],
   );
 
   const handleLinkMention = useCallback(
@@ -312,6 +402,11 @@ function App() {
     });
   }, [sortedNotes, searchQuery, selectedTag]);
 
+  const openTasksCount = useMemo(
+    () => extractTasksFromNotes(notes).filter((t) => !t.completed).length,
+    [notes],
+  );
+
   const activeNote = useMemo(
     () => notes.find((n) => n.id === activeNoteId) ?? null,
     [notes, activeNoteId],
@@ -329,18 +424,27 @@ function App() {
           allTags={allTags}
           theme={theme}
           storageBytes={storageBytes}
-          showGraph={showGraph}
+          showGraph={workspaceView === 'graph'}
+          showTasks={workspaceView === 'tasks'}
+          openTasksCount={openTasksCount}
           searchInputRef={searchInputRef}
           onSearchChange={setSearchQuery}
           onSelectTag={setSelectedTag}
           onSelectNote={(id) => {
             setActiveNoteId(id);
-            setShowGraph(false);
+            setWorkspaceView('editor');
             setMobileSidebarOpen(false);
           }}
           onCreateNote={() => handleCreateNote()}
+          onOpenDailyNote={handleOpenDailyNote}
+          onOpenTemplates={() => setTemplatePickerOpen(true)}
+          onToggleTasks={() =>
+            setWorkspaceView((prev) => (prev === 'tasks' ? 'editor' : 'tasks'))
+          }
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          onToggleGraph={() => setShowGraph((prev) => !prev)}
+          onToggleGraph={() =>
+            setWorkspaceView((prev) => (prev === 'graph' ? 'editor' : 'graph'))
+          }
           onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
           onExportNotes={handleExportNotes}
           onImportNotes={handleImportNotes}
@@ -373,15 +477,25 @@ function App() {
           </button>
         </div>
 
-        {showGraph ? (
+        {workspaceView === 'graph' ? (
           <GraphView
             notes={notes}
             activeNoteId={activeNoteId}
             onSelectNote={(id) => {
               setActiveNoteId(id);
-              setShowGraph(false);
+              setWorkspaceView('editor');
             }}
-            onClose={() => setShowGraph(false)}
+            onClose={() => setWorkspaceView('editor')}
+          />
+        ) : workspaceView === 'tasks' ? (
+          <TasksView
+            notes={notes}
+            onToggleTask={handleToggleTaskInNote}
+            onSelectNote={(id) => {
+              setActiveNoteId(id);
+              setWorkspaceView('editor');
+            }}
+            onClose={() => setWorkspaceView('editor')}
           />
         ) : activeNote ? (
           <NoteEditor
@@ -396,10 +510,11 @@ function App() {
             onDeleteNote={handleDeleteNote}
             onSelectNote={(id) => {
               setActiveNoteId(id);
-              setShowGraph(false);
+              setWorkspaceView('editor');
             }}
             onWikiLinkClick={handleWikiLinkClick}
             onLinkMention={handleLinkMention}
+            onExportMarkdown={handleExportMarkdown}
             onManualSave={() => {
               flushSave(latestNotesRef.current);
               showToast('Saved locally');
@@ -430,11 +545,18 @@ function App() {
           notes={sortedNotes}
           onSelectNote={(id) => {
             setActiveNoteId(id);
-            setShowGraph(false);
+            setWorkspaceView('editor');
             setMobileSidebarOpen(false);
           }}
           onCreateNote={(title) => handleCreateNote(title)}
           onClose={() => setQuickSwitcherOpen(false)}
+        />
+      )}
+
+      {templatePickerOpen && (
+        <TemplatePicker
+          onSelectTemplate={handleCreateFromTemplate}
+          onClose={() => setTemplatePickerOpen(false)}
         />
       )}
 
