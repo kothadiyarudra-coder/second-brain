@@ -37,6 +37,45 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+function extractMatchedSnippet(content: string, query: string, maxLength = 90): string {
+  const q = query.trim().toLowerCase();
+  if (!q) return extractSnippet(content, maxLength);
+
+  const plain = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_~`>#]/g, '')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!plain) return 'Empty note';
+  const matchIdx = plain.toLowerCase().indexOf(q);
+  if (matchIdx === -1) return extractSnippet(content, maxLength);
+
+  const start = Math.max(0, matchIdx - 28);
+  const end = Math.min(plain.length, start + maxLength);
+  const slice = plain.slice(start, end).trim();
+  return `${start > 0 ? '…' : ''}${slice}${end < plain.length ? '…' : ''}`;
+}
+
+function renderHighlightedText(text: string, query: string) {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+  return parts.map((part, idx) =>
+    part.toLowerCase() === q.toLowerCase() ? (
+      <mark key={idx} className="search-highlight">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
 export function Sidebar({
   notes,
   filteredNotes,
@@ -237,11 +276,16 @@ export function Sidebar({
                         ★
                       </span>
                     )}
-                    {note.title.trim() || 'Untitled note'}
+                    {renderHighlightedText(note.title.trim() || 'Untitled note', searchQuery)}
                   </span>
                   <span className="note-card-time">{formatRelativeTime(note.updatedAt)}</span>
                 </div>
-                <p className="note-card-snippet">{extractSnippet(note.content)}</p>
+                <p className="note-card-snippet">
+                  {renderHighlightedText(
+                    extractMatchedSnippet(note.content, searchQuery),
+                    searchQuery,
+                  )}
+                </p>
                 {note.tags.length > 0 && (
                   <div className="note-card-tags">
                     {note.tags.slice(0, 3).map((tag) => (

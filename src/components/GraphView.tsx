@@ -284,7 +284,8 @@ export function GraphView({
             Create notes and link them with <code>[[Wiki Links]]</code> to visualize your Second Brain.
           </div>
         ) : (
-          <svg
+          <>
+            <svg
             ref={svgRef}
             className="graph-svg"
             viewBox={`0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}`}
@@ -351,6 +352,12 @@ export function GraphView({
               })}
             </g>
           </svg>
+          <div className="graph-legend">
+            <span><i className="legend-line is-solid" /> Wiki Link</span>
+            <span><i className="legend-line is-dashed" /> Auto-discovered</span>
+            <span>Scroll to zoom · Drag background to pan · Click node to open</span>
+          </div>
+          </>
         )}
       </div>
     </section>
